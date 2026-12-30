@@ -41,6 +41,7 @@ export interface IDocumentAttachment {
   mimeType: string;
   size: number;
   url: string;
+  gridFsId?: string;
   uploadedAt: Date;
 }
 
@@ -101,6 +102,7 @@ const documentAttachmentSchema = new Schema<IDocumentAttachment>(
     mimeType: { type: String, required: true },
     size: { type: Number, required: true },
     url: { type: String, required: true },
+    gridFsId: { type: String },
     uploadedAt: { type: Date, default: Date.now }
   },
   { _id: false }

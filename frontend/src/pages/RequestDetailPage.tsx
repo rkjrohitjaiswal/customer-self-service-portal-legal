@@ -9,8 +9,8 @@ import {
   Briefcase
 } from 'lucide-react';
 import { requestsApi } from '../api/endpoints';
-import { API_BASE_URL, extractErrorMessage } from '../api/client';
-import { LegalRequest, REQUEST_STATUSES, RequestStatus } from '../types/legal';
+import { extractErrorMessage } from '../api/client';
+import { DocumentAttachment, LegalRequest, REQUEST_STATUSES, RequestStatus } from '../types/legal';
 import { useAuthStore } from '../store/authStore';
 import { PriorityBadge, StatusBadge } from '../components/StatusBadge';
 import { RequestTimeline } from '../components/RequestTimeline';
@@ -28,6 +28,8 @@ export const RequestDetailPage: React.FC = () => {
   const [assignedTo, setAssignedTo] = useState('');
   const [updating, setUpdating] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
+  const [downloadingFile, setDownloadingFile] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
 
   const fetchDetail = useCallback(async () => {
     if (!id) return;
@@ -83,7 +85,26 @@ export const RequestDetailPage: React.FC = () => {
     );
   }
 
-  const uploadsOrigin = API_BASE_URL.replace(/\/api\/?$/, '');
+  const handleDownloadDocument = async (doc: DocumentAttachment) => {
+    setDownloadingFile(doc.fileName);
+    setDownloadError(null);
+    try {
+      const blob = await requestsApi.downloadDocument(request._id, doc.fileName);
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = doc.originalName;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(objectUrl);
+    } catch (err) {
+      setDownloadError(extractErrorMessage(err, 'Unable to download document.'));
+    } finally {
+      setDownloadingFile(null);
+    }
+  };
+
   const canUpdateStatus = user?.role === 'attorney' || user?.role === 'admin';
 
   return (
@@ -201,6 +222,12 @@ export const RequestDetailPage: React.FC = () => {
               Supporting Documents ({request.documents?.length ?? 0})
             </h2>
 
+            {downloadError && (
+              <p role="alert" className="mt-2 text-xs text-rose-600">
+                {downloadError}
+              </p>
+            )}
+
             {!request.documents || request.documents.length === 0 ? (
               <p className="mt-3 text-sm text-slate-500">
                 No supporting documents were attached to this request.
@@ -218,14 +245,14 @@ export const RequestDetailPage: React.FC = () => {
                         {(doc.size / 1024).toFixed(1)} KB
                       </p>
                     </div>
-                    <a
-                      href={`${uploadsOrigin}${doc.url}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-navy-800 hover:bg-navy-50"
+                    <button
+                      type="button"
+                      disabled={downloadingFile === doc.fileName}
+                      onClick={() => void handleDownloadDocument(doc)}
+                      className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-navy-800 hover:bg-navy-50 disabled:opacity-50"
                     >
-                      View
-                    </a>
+                      {downloadingFile === doc.fileName ? 'Downloading...' : 'Download'}
+                    </button>
                   </li>
                 ))}
               </ul>

@@ -26,7 +26,8 @@ vi.mock('../api/endpoints', () => ({
     list: vi.fn(),
     getById: vi.fn(),
     create: vi.fn(),
-    updateStatus: vi.fn()
+    updateStatus: vi.fn(),
+    downloadDocument: vi.fn()
   }
 }));
 

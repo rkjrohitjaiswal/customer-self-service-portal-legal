@@ -25,6 +25,7 @@ All protected endpoints require the `Authorization: Bearer <token>` header, atta
 | Method | Endpoint | Auth | Description |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/requests` | Bearer | Paginated list via `$match` + `$facet`. Query params: `page`, `limit`, `status`, `category`, `search`. |
-| `POST` | `/requests` | Bearer | Create a new legal request (`multipart/form-data` or JSON). Supports up to 5 `documents` (PDF, DOC, DOCX, PNG, JPG, TXT, max 5 MB each). |
+| `POST` | `/requests` | Bearer | Create a new legal request (`multipart/form-data` or JSON). Supports up to 5 `documents` (PDF, DOC, DOCX, PNG, JPG, TXT, max 5 MB each) stored privately in MongoDB GridFS. |
 | `GET` | `/requests/:id` | Bearer | Fetch full request details, attachments, and `statusHistory` timeline. Enforces customer ownership unless `attorney` or `admin`. |
+| `GET` | `/requests/:id/documents/:fileName` | Bearer | Authenticated GridFS document download. Enforces customer ownership unless `attorney` or `admin`. |
 | `PATCH` | `/requests/:id/status` | Bearer (`attorney`, `admin`) | Update `status` (`Submitted`, `Under Review`, `Assigned`, `In Progress`, `Awaiting Customer Information`, `Completed`, `Rejected`), `assignedTo`, and append a `statusHistory` entry. |

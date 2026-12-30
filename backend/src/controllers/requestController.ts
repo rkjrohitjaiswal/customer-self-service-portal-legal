@@ -9,6 +9,10 @@ import {
 } from '../models/LegalRequest';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
+import {
+  openGridFSDownloadStream,
+  uploadBufferToGridFS
+} from '../utils/gridfs';
 
 const caseDetailsSchema = z.object({
   matterReference: z.string().trim().max(100).optional(),
@@ -165,21 +169,41 @@ export async function createRequest(
       caseDetails: rawCaseDetails
     });
 
+    const requestId = new mongoose.Types.ObjectId();
     const files = (req.files as Express.Multer.File[] | undefined) ?? [];
-    const documents = files.map((file) => ({
-      fileName: file.filename,
-      originalName: file.originalname,
-      mimeType: file.mimetype,
-      size: file.size,
-      url: `/uploads/${file.filename}`,
-      uploadedAt: new Date()
-    }));
+    const documents = await Promise.all(
+      files.map(async (file) => {
+        const safeName = file.originalname.replace(/[^a-zA-Z0-9._-]/g, '_');
+        const uniqueFileName = `${Date.now()}-${Math.round(Math.random() * 1e6)}-${safeName}`;
+        const gridFsId = await uploadBufferToGridFS(
+          file.buffer,
+          uniqueFileName,
+          file.mimetype,
+          {
+            requestId: requestId.toString(),
+            customerId: user._id.toString(),
+            originalName: file.originalname
+          }
+        );
+
+        return {
+          fileName: uniqueFileName,
+          originalName: file.originalname,
+          mimeType: file.mimetype,
+          size: file.size,
+          url: `/api/requests/${requestId.toString()}/documents/${encodeURIComponent(uniqueFileName)}`,
+          gridFsId,
+          uploadedAt: new Date()
+        };
+      })
+    );
 
     const targetDate = parsed.caseDetails?.targetDate
       ? new Date(parsed.caseDetails.targetDate)
       : undefined;
 
     const created = await LegalRequest.create({
+      _id: requestId,
       requestCode: generateRequestCode(),
       customerId: user._id,
       title: parsed.title,
@@ -278,6 +302,57 @@ export async function updateRequestStatus(
 
     await requestDoc.save();
     res.status(200).json({ request: requestDoc.toJSON() });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function downloadRequestDocument(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const rawFileName = Array.isArray(req.params.fileName)
+      ? req.params.fileName[0]
+      : req.params.fileName;
+
+    if (!id || !mongoose.Types.ObjectId.isValid(id)) {
+      throw new AppError('Invalid request ID.', 400);
+    }
+
+    const requestDoc = await LegalRequest.findById(id);
+    if (!requestDoc) {
+      throw new AppError('Legal request not found.', 404);
+    }
+
+    const user = req.user!;
+    const ownerId = requestDoc.customerId.toString();
+    if (user.role === 'customer' && ownerId !== user._id.toString()) {
+      throw new AppError('You do not have permission to access this document.', 403);
+    }
+
+    const decodedFileName = decodeURIComponent(rawFileName);
+    const doc = requestDoc.documents.find((d) => d.fileName === decodedFileName);
+    if (!doc || !doc.gridFsId) {
+      throw new AppError('Document not found.', 404);
+    }
+
+    res.setHeader('Content-Type', doc.mimeType);
+    res.setHeader(
+      'Content-Disposition',
+      `inline; filename="${doc.originalName.replace(/"/g, '')}"`
+    );
+    res.setHeader('Cache-Control', 'private, no-store');
+
+    const stream = openGridFSDownloadStream(doc.gridFsId);
+    stream.on('error', () => {
+      if (!res.headersSent) {
+        next(new AppError('Document could not be retrieved.', 404));
+      }
+    });
+    stream.pipe(res);
   } catch (err) {
     next(err);
   }

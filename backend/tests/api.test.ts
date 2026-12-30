@@ -240,4 +240,82 @@ describe('Legal Portal API — Auth, Requests & Aggregations', () => {
     expect(reportsRes.body.byCategory).toHaveLength(2);
     expect(reportsRes.body.byMonth).toHaveLength(1);
   });
+
+  it('stores uploaded documents in GridFS and enforces ownership and RBAC on document downloads', async () => {
+    const ownerRes = await request(app).post('/api/auth/register').send({
+      name: 'Owner Client',
+      email: 'owner@corp.com',
+      password: 'Password123!'
+    });
+    const ownerToken = ownerRes.body.token as string;
+
+    const otherRes = await request(app).post('/api/auth/register').send({
+      name: 'Other Client',
+      email: 'other@corp.com',
+      password: 'Password123!'
+    });
+    const otherToken = otherRes.body.token as string;
+
+    const attorney = await User.create({
+      name: 'Counsel Reviewer',
+      email: 'reviewer@firm.com',
+      password: 'Password123!',
+      role: 'attorney'
+    });
+    const attorneyLogin = await request(app).post('/api/auth/login').send({
+      email: attorney.email,
+      password: 'Password123!'
+    });
+    const attorneyToken = attorneyLogin.body.token as string;
+
+    const pdfPayload = Buffer.from('%PDF-1.4 confidential legal exhibit');
+    const createRes = await request(app)
+      .post('/api/requests')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .field('title', 'Confidential M&A Exhibit')
+      .field('category', 'Corporate & M&A')
+      .field('description', 'Upload confidential due diligence exhibit for review.')
+      .attach('documents', pdfPayload, {
+        filename: 'exhibit-a.pdf',
+        contentType: 'application/pdf'
+      });
+
+    expect(createRes.status).toBe(201);
+    const createdReq = createRes.body.request;
+    expect(createdReq.documents).toHaveLength(1);
+    expect(createdReq.documents[0].gridFsId).toBeTruthy();
+    expect(createdReq.documents[0].url).toContain(`/api/requests/${createdReq._id}/documents/`);
+
+    const docUrl = createdReq.documents[0].url as string;
+
+    // Unauthenticated download is blocked
+    const unauthDownload = await request(app).get(docUrl);
+    expect(unauthDownload.status).toBe(401);
+
+    // Non-owner customer is blocked from both request detail and document download
+    const otherDetail = await request(app)
+      .get(`/api/requests/${createdReq._id}`)
+      .set('Authorization', `Bearer ${otherToken}`);
+    expect(otherDetail.status).toBe(403);
+
+    const otherDownload = await request(app)
+      .get(docUrl)
+      .set('Authorization', `Bearer ${otherToken}`);
+    expect(otherDownload.status).toBe(403);
+
+    // Owner customer can download
+    const ownerDownload = await request(app)
+      .get(docUrl)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(ownerDownload.status).toBe(200);
+    expect(ownerDownload.headers['content-type']).toContain('application/pdf');
+    expect(Buffer.compare(ownerDownload.body, pdfPayload)).toBe(0);
+
+    // Attorney can download
+    const attorneyDownload = await request(app)
+      .get(docUrl)
+      .set('Authorization', `Bearer ${attorneyToken}`);
+    expect(attorneyDownload.status).toBe(200);
+    expect(Buffer.compare(attorneyDownload.body, pdfPayload)).toBe(0);
+  });
 });

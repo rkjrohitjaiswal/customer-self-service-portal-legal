@@ -1,5 +1,3 @@
-import fs from 'fs';
-import path from 'path';
 import multer from 'multer';
 import { env } from '../config/env';
 
@@ -12,26 +10,13 @@ const ALLOWED_MIME_TYPES = new Set([
   'text/plain'
 ]);
 
-const uploadsDir = path.resolve(process.cwd(), 'uploads');
-if (!fs.existsSync(uploadsDir)) {
-  fs.mkdirSync(uploadsDir, { recursive: true });
-}
-
-const storage = multer.diskStorage({
-  destination(_req, _file, cb) {
-    cb(null, uploadsDir);
-  },
-  filename(_req, file, cb) {
-    const safeName = file.originalname.replace(/[^a-zA-Z0-9._-]/g, '_');
-    const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e6)}`;
-    cb(null, `${uniqueSuffix}-${safeName}`);
-  }
-});
+// Respect Netlify Functions 6 MB synchronous payload limit
+const SERVERLESS_SAFE_MAX_BYTES = Math.min(env.maxFileSizeBytes, 5 * 1024 * 1024);
 
 export const uploadDocuments = multer({
-  storage,
+  storage: multer.memoryStorage(),
   limits: {
-    fileSize: env.maxFileSizeBytes,
+    fileSize: SERVERLESS_SAFE_MAX_BYTES,
     files: 5
   },
   fileFilter(_req, file, cb) {

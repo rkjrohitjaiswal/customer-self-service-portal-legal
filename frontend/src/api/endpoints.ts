@@ -126,5 +126,13 @@ export const requestsApi = {
       payload
     );
     return data;
+  },
+
+  async downloadDocument(requestId: string, fileName: string): Promise<Blob> {
+    const { data } = await apiClient.get<Blob>(
+      `/requests/${requestId}/documents/${encodeURIComponent(fileName)}`,
+      { responseType: 'blob' }
+    );
+    return data;
   }
 };
