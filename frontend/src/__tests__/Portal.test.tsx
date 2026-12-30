@@ -1,11 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AppRoutes } from '../App';
 import { LoginPage } from '../pages/LoginPage';
+import { RegisterPage } from '../pages/RegisterPage';
 import { DashboardPage } from '../pages/DashboardPage';
 import { RequestsListPage } from '../pages/RequestsListPage';
+import { RequestDetailPage } from '../pages/RequestDetailPage';
 import { NewRequestPage } from '../pages/NewRequestPage';
 import { RequestTimeline } from '../components/RequestTimeline';
 import { useAuthStore } from '../store/authStore';
@@ -161,10 +163,119 @@ describe('Customer Self-Service Portal — Critical User Flows', () => {
       pagination: { page: 1, limit: 8, total: 0, totalPages: 1 }
     });
 
-    // Trigger filter change to invoke next fetch
+    // Trigger filter change to invoke next fetch (rejects)
     await user.selectOptions(screen.getByLabelText(/filter by status/i), 'Submitted');
     expect(await screen.findByRole('alert')).toHaveTextContent(/network error/i);
-    expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument();
+    const retryBtn = screen.getByRole('button', { name: /retry/i });
+    expect(retryBtn).toBeInTheDocument();
+
+    // Clicking Retry recovers and renders empty state
+    await user.click(retryBtn);
+    expect(
+      await screen.findByText(/no matching requests found/i)
+    ).toBeInTheDocument();
+  });
+
+  it('validates registration form and registers a new customer', async () => {
+    const user = userEvent.setup();
+    vi.mocked(authApi.register).mockResolvedValue({
+      token: 'jwt-new',
+      user: mockUser
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/register']}>
+        <RegisterPage />
+      </MemoryRouter>
+    );
+
+    await user.type(screen.getByLabelText(/full name/i), 'Eleanor Vance');
+    await user.type(screen.getByLabelText(/corporate email/i), 'eleanor@vancecorp.com');
+    await user.type(screen.getByLabelText(/^password/i), 'Password123!');
+    await user.type(screen.getByLabelText(/confirm password/i), 'Different123!');
+    await user.click(screen.getByRole('button', { name: /create client account/i }));
+
+    expect(await screen.findByText(/passwords do not match/i)).toBeInTheDocument();
+
+    await user.clear(screen.getByLabelText(/confirm password/i));
+    await user.type(screen.getByLabelText(/confirm password/i), 'Password123!');
+    await user.click(screen.getByRole('button', { name: /create client account/i }));
+
+    await waitFor(() => {
+      expect(authApi.register).toHaveBeenCalledWith({
+        name: 'Eleanor Vance',
+        email: 'eleanor@vancecorp.com',
+        password: 'Password123!',
+        company: undefined,
+        phone: undefined
+      });
+    });
+  });
+
+  it('renders request detail page and triggers authenticated document download', async () => {
+    const user = userEvent.setup();
+    useAuthStore.getState().setAuth(mockUser, 'jwt-token');
+    vi.mocked(requestsApi.getById).mockResolvedValue({
+      request: {
+        _id: 'req-42',
+        requestCode: 'REQ-2026-4200',
+        customerId: 'user-1',
+        title: 'Series B Stock Purchase Agreement',
+        category: 'Corporate & M&A',
+        description: 'Review investor rights and liquidation preferences.',
+        caseDetails: { priority: 'High', jurisdiction: 'Delaware' },
+        documents: [
+          {
+            fileName: '123-spa.pdf',
+            originalName: 'spa-draft.pdf',
+            mimeType: 'application/pdf',
+            size: 2048,
+            url: '/api/requests/req-42/documents/123-spa.pdf',
+            uploadedAt: '2026-12-10T10:00:00.000Z'
+          }
+        ],
+        status: 'Under Review',
+        statusHistory: [
+          {
+            status: 'Submitted',
+            timestamp: '2026-12-10T10:00:00.000Z',
+            description: 'Submitted via client portal.',
+            responsibleParty: 'Eleanor Vance'
+          }
+        ],
+        createdAt: '2026-12-10T10:00:00.000Z',
+        updatedAt: '2026-12-10T10:00:00.000Z'
+      }
+    });
+    vi.mocked(requestsApi.downloadDocument).mockResolvedValue(
+      new Blob(['%PDF-1.4'], { type: 'application/pdf' })
+    );
+    const originalCreateObjectURL = URL.createObjectURL;
+    const originalRevokeObjectURL = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn().mockReturnValue('blob:mock-url');
+    URL.revokeObjectURL = vi.fn();
+
+    render(
+      <MemoryRouter initialEntries={['/requests/req-42']}>
+        <Routes>
+          <Route path="/requests/:id" element={<RequestDetailPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(
+      await screen.findByRole('heading', { name: /series b stock purchase agreement/i })
+    ).toBeInTheDocument();
+    expect(screen.getByText('spa-draft.pdf')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /download/i }));
+
+    await waitFor(() => {
+      expect(requestsApi.downloadDocument).toHaveBeenCalledWith('req-42', '123-spa.pdf');
+    });
+
+    URL.createObjectURL = originalCreateObjectURL;
+    URL.revokeObjectURL = originalRevokeObjectURL;
   });
 
   it('validates multi-step request form, preserves data, and submits', async () => {
